@@ -1,0 +1,78 @@
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: telecom_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB:       telecom_chatbot
+      POSTGRES_USER:     chatbot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD env var required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chatbot -d telecom_chatbot"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: telecom_backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL:      postgresql://chatbot:${POSTGRES_PASSWORD}@postgres:5432/telecom_chatbot
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?ANTHROPIC_API_KEY env var required}
+      JWT_SECRET:        ${JWT_SECRET:?JWT_SECRET env var required}
+      PORT:              "8080"
+      CONCURRENCY:       "4"
+    networks:
+      - internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: telecom_frontend
+    restart: unless-stopped
+    environment:
+      VITE_API_BASE_URL: ""        # nginx proxies /api and /ws
+    networks:
+      - internal
+    depends_on:
+      - backend
+
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: telecom_nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      - internal
+    depends_on:
+      - backend
+      - frontend
+
+volumes:
+  postgres_data:
+
+networks:
+  internal:
+    driver: bridge
+
